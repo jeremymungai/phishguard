@@ -1,8 +1,9 @@
-﻿from typing import Optional
+from typing import Optional
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form
 from sqlalchemy.orm import Session
 from sqlalchemy import desc
+from app.config import MAX_EMAIL_BODY_SIZE_BYTES
 from app.database import get_db
 from app.models import EmailRecord, AnalysisResult, AuditLog
 from app.schemas import (
@@ -12,6 +13,7 @@ from app.schemas import (
     AnalystFeedbackRequest
 )
 from app.services.pipeline import process_email_pipeline
+from app.services.policy.engine import PolicyEngine
 from app.api.events import broadcast_event
 
 router = APIRouter()
@@ -19,6 +21,8 @@ router = APIRouter()
 @router.post("/analyze-raw")
 def analyze_raw_email(input_data: EmailInputRaw, db: Session = Depends(get_db)):
     """Analyze a pasted raw RFC 5322 .eml string."""
+    if len(input_data.raw_eml.encode("utf-8", errors="ignore")) > MAX_EMAIL_BODY_SIZE_BYTES:
+        raise HTTPException(status_code=413, detail="Email payload exceeds maximum allowed size.")
     try:
         result = process_email_pipeline(db, raw_eml=input_data.raw_eml, is_simulation=True)
         return result
@@ -28,8 +32,10 @@ def analyze_raw_email(input_data: EmailInputRaw, db: Session = Depends(get_db)):
 @router.post("/upload-eml")
 async def upload_eml_file(file: UploadFile = File(...), db: Session = Depends(get_db)):
     """Upload a .eml file directly from disk for analysis."""
+    content_bytes = await file.read()
+    if len(content_bytes) > MAX_EMAIL_BODY_SIZE_BYTES:
+        raise HTTPException(status_code=413, detail="Uploaded file exceeds maximum allowed size.")
     try:
-        content_bytes = await file.read()
         result = process_email_pipeline(db, raw_eml=content_bytes, is_simulation=True)
         return result
     except Exception as e:
@@ -51,7 +57,7 @@ def list_emails(
     limit: int = 50,
     db: Session = Depends(get_db)
 ):
-    """Lists analyzed emails for the SOC triage queue."""
+    """Lists analyzed emails for the triage queue."""
     query = db.query(EmailRecord).join(AnalysisResult)
     if verdict:
         query = query.filter(AnalysisResult.policy_verdict == verdict)
@@ -80,7 +86,7 @@ def list_emails(
 
 @router.get("/stats")
 def get_dashboard_stats(db: Session = Depends(get_db)):
-    """Computes high-level overview metrics for the SOC dashboard."""
+    """Computes high-level overview metrics for the triage dashboard."""
     total = db.query(EmailRecord).count()
     quarantine_count = db.query(AnalysisResult).filter(AnalysisResult.policy_verdict == "QUARANTINE_RECOMMENDATION").count()
     escalated_count = db.query(AnalysisResult).filter(AnalysisResult.policy_verdict == "ESCALATE").count()
@@ -115,6 +121,11 @@ def get_email_detail(email_id: str, db: Session = Depends(get_db)):
 
     audits = db.query(AuditLog).filter(AuditLog.email_id == email_id).order_by(AuditLog.timestamp).all()
 
+    evaluated_policy = PolicyEngine.evaluate_policy(
+        analysis.extracted_features or {},
+        analysis.jev_decision or {}
+    )
+
     return {
         "id": record.id,
         "sender": record.sender,
@@ -127,6 +138,7 @@ def get_email_detail(email_id: str, db: Session = Depends(get_db)):
         "policy": {
             "verdict": analysis.policy_verdict,
             "recommended_action": analysis.policy_action,
+            "action_steps": evaluated_policy["action_steps"],
             "reasons": analysis.policy_reasons,
         },
         "analyst": {

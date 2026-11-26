@@ -6,7 +6,7 @@ import {
   Eye, Shield, Cpu, ListChecks, UserCheck, Ban, PhoneCall
 } from 'lucide-react';
 
-const API_BASE = "http://127.0.0.1:8000";
+const API_BASE = import.meta.env.VITE_API_BASE ?? (import.meta.env.DEV ? "http://127.0.0.1:8000" : "");
 
 /* ─────────────────────────────── types ─────────────────────────────── */
 interface SamplePreset {
@@ -138,19 +138,17 @@ export default function App() {
 
   /* Animate risk bar after result loads */
   useEffect(() => {
-    if (result) {
-      setRiskBarWidth(0);
-      const t = setTimeout(() => {
-        const pct = ((result.jev?.risk_score || 1) / 5) * 100;
-        setRiskBarWidth(Math.min(pct, 100));
-      }, 200);
-      return () => clearTimeout(t);
-    }
+    if (!result) return;
+    const t = setTimeout(() => {
+      const pct = ((result.jev?.risk_score || 1) / 5) * 100;
+      setRiskBarWidth(Math.min(pct, 100));
+    }, 200);
+    return () => clearTimeout(t);
   }, [result]);
 
   /* Animate scan steps */
   useEffect(() => {
-    if (!scanning) { setActiveStep(-1); return; }
+    if (!scanning) return;
     const timers: ReturnType<typeof setTimeout>[] = [];
     SCAN_STEPS.forEach((s, i) => {
       timers.push(setTimeout(() => setActiveStep(i), s.delay));
@@ -184,7 +182,7 @@ export default function App() {
   /* ── analyse ── */
   const handleScan = async () => {
     if (!emailInput.trim()) { setError('Paste an email or drop a .eml file first.'); return; }
-    setError(null); setScanning(true); setResult(null);
+    setError(null); setRiskBarWidth(0); setActiveStep(-1); setScanning(true); setResult(null);
     try {
       const res = await fetch(`${API_BASE}/api/emails/analyze-raw`, {
         method: 'POST',
@@ -194,10 +192,10 @@ export default function App() {
       if (!res.ok) throw new Error('Analysis failed. Please verify the email format.');
       const data = await res.json();
       /* show all steps for at least 3.6s for the animation */
-      setTimeout(() => { setResult(data); setScanning(false); }, 3700);
+      setTimeout(() => { setResult(data); setScanning(false); setActiveStep(-1); }, 3700);
     } catch (err: any) {
       setError(err.message || 'Failed to analyze message.');
-      setScanning(false);
+      setScanning(false); setActiveStep(-1);
     }
   };
 
@@ -207,13 +205,84 @@ export default function App() {
   };
 
   /* ── verdict helpers ── */
-  const isPhish    = result?.policy?.verdict === 'QUARANTINE_RECOMMENDATION';
-  const isEscalate = result?.policy?.verdict === 'ESCALATE';
-  const verdictColor  = isPhish ? '#f87171' : isEscalate ? '#fbbf24' : '#34d399';
-  const verdictBg     = isPhish ? 'rgba(239,68,68,0.06)' : isEscalate ? 'rgba(245,158,11,0.06)' : 'rgba(52,211,153,0.06)';
-  const verdictBorder = isPhish ? 'rgba(239,68,68,0.25)' : isEscalate ? 'rgba(245,158,11,0.25)' : 'rgba(52,211,153,0.25)';
-  const verdictGlow   = isPhish ? 'rgba(239,68,68,0.15)' : isEscalate ? 'rgba(245,158,11,0.15)' : 'rgba(52,211,153,0.15)';
-  const riskBarColor  = isPhish ? 'linear-gradient(90deg,#ef4444,#f87171)' : isEscalate ? 'linear-gradient(90deg,#d97706,#fbbf24)' : 'linear-gradient(90deg,#059669,#34d399)';
+  const verdict = result?.policy?.verdict as string | undefined;
+  const VERDICT_THEMES = {
+    QUARANTINE_RECOMMENDATION: {
+      color: '#f87171',
+      bg: 'rgba(239,68,68,0.06)',
+      tintBg: 'rgba(239,68,68,0.16)',
+      border: 'rgba(239,68,68,0.25)',
+      glow: 'rgba(239,68,68,0.15)',
+      bar: 'linear-gradient(90deg,#ef4444,#f87171)',
+      title: '🚨 Malicious Phishing Detected',
+      summary: 'Do NOT click links or open attachments. This email shows strong indicators of credential theft or malware.',
+      badge: '⛔ DO NOT ENGAGE',
+      fallbackSteps: [
+        "Avoid clicking any links, buttons, or attachments — they are designed to steal credentials or download malware.",
+        "Ignore the sender and do not reply or provide passwords, verification codes, or financial info.",
+        "Mark as Phishing / Spam in your email app (Gmail, Outlook, Apple Mail) to block future attempts.",
+        "Delete this email immediately. (If you already clicked or entered a password, reset it now on the real website).",
+      ],
+    },
+    ESCALATE: {
+      color: '#fbbf24',
+      bg: 'rgba(245,158,11,0.06)',
+      tintBg: 'rgba(245,158,11,0.16)',
+      border: 'rgba(245,158,11,0.25)',
+      glow: 'rgba(245,158,11,0.15)',
+      bar: 'linear-gradient(90deg,#d97706,#fbbf24)',
+      title: '⚠️ Suspicious — Verify Sender First',
+      summary: 'Signs of executive impersonation or unusual requests. Verify via phone before taking any action.',
+      badge: '⚠️ VERIFY SENDER FIRST',
+      fallbackSteps: [
+        "Do not reply directly to this email — the sender address or display name may be impersonated.",
+        "Verify with the sender through a separate, known channel (like calling a number you already trust).",
+        "Never transfer funds, purchase gift cards, or share sensitive details based on an email request.",
+        "If you are at work, check with your team or IT lead; if personal, ignore and treat as suspicious.",
+      ],
+    },
+    MONITOR: {
+      color: '#38bdf8',
+      bg: 'rgba(56,189,248,0.06)',
+      tintBg: 'rgba(56,189,248,0.16)',
+      border: 'rgba(56,189,248,0.25)',
+      glow: 'rgba(56,189,248,0.12)',
+      bar: 'linear-gradient(90deg,#0284c7,#38bdf8)',
+      title: '📧 Unsolicited Spam / Moderate Risk',
+      summary: 'Bulk marketing or low-reputation sender patterns detected. Avoid interacting and mark as spam.',
+      badge: '🚫 IGNORE & MARK SPAM',
+      fallbackSteps: [
+        "Avoid clicking unsubscribe or promotional links if you don't recognize the sender.",
+        "Do not reply to the email — replying confirms your inbox is active to spammers.",
+        "Mark as Spam / Junk in your email app to filter future messages, then delete.",
+      ],
+    },
+    ALLOW: {
+      color: '#34d399',
+      bg: 'rgba(52,211,153,0.06)',
+      tintBg: 'rgba(52,211,153,0.16)',
+      border: 'rgba(52,211,153,0.25)',
+      glow: 'rgba(52,211,153,0.15)',
+      bar: 'linear-gradient(90deg,#059669,#34d399)',
+      title: '✅ Looks Legitimate',
+      summary: 'Cryptographic authentication passed with no deceptive links or threat indicators found.',
+      badge: '✅ SAFE TO READ',
+      fallbackSteps: [
+        "Safe to read, reply, and open attachments under standard email practices.",
+        "As a standard precaution, always double-check unexpected requests for money, gift cards, or credentials.",
+      ],
+    },
+  } as const;
+
+  const theme = VERDICT_THEMES[(verdict as keyof typeof VERDICT_THEMES) || 'ALLOW'] ?? VERDICT_THEMES.ALLOW;
+  const isPhish    = verdict === 'QUARANTINE_RECOMMENDATION';
+  const isEscalate = verdict === 'ESCALATE';
+  const isMonitor  = verdict === 'MONITOR';
+  const verdictColor  = theme.color;
+  const verdictBg     = theme.bg;
+  const verdictBorder = theme.border;
+  const verdictGlow   = theme.glow;
+  const riskBarColor  = theme.bar;
 
   /* ═══════════════════════════════════════════════════════════════════════ */
   return (
@@ -486,27 +555,22 @@ export default function App() {
                   <div style={{
                     width: 48, height: 48, borderRadius: 14, flexShrink: 0,
                     display: 'flex', alignItems: 'center', justifyContent: 'center',
-                    background: isPhish ? 'rgba(239,68,68,0.15)' : isEscalate ? 'rgba(245,158,11,0.15)' : 'rgba(52,211,153,0.15)',
+                    background: theme.tintBg,
                     border: `1px solid ${verdictBorder}`,
                   }}>
                     {isPhish
                       ? <AlertOctagon size={22} color={verdictColor} />
-                      : isEscalate
+                      : isEscalate || isMonitor
                         ? <AlertTriangle size={22} color={verdictColor} />
                         : <CheckCircle2 size={22} color={verdictColor} />
                     }
                   </div>
                   <div>
                     <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.1em', color: verdictColor, marginBottom: 4, textTransform: 'uppercase', fontFamily: "'JetBrains Mono', monospace" }}>
-                      {isPhish ? '🚨 Malicious Phishing Detected' : isEscalate ? '⚠️ Suspicious — Review Required' : '✅ Looks Legitimate'}
+                      {theme.title}
                     </div>
                     <div style={{ fontSize: 14, fontWeight: 600, color: '#e8eaf0', lineHeight: 1.5, maxWidth: 480 }}>
-                      {isPhish
-                        ? 'Do NOT click links or open attachments. This email is impersonating a brand to steal credentials.'
-                        : isEscalate
-                          ? 'Signs of executive impersonation or unusual requests. Verify via phone before taking any action.'
-                          : 'Cryptographic authentication passed with no deceptive links or threat indicators found.'
-                      }
+                      {theme.summary}
                     </div>
                   </div>
                 </div>
@@ -536,35 +600,14 @@ export default function App() {
 
             {/* ── Recommended Actions Card (for all users: personal, corporate, devs) ── */}
             {result.policy?.recommended_action && (() => {
-              const actionSteps: string[] = (result.policy?.action_steps && result.policy.action_steps.length > 0)
+              const actionSteps: readonly string[] = (result.policy?.action_steps && result.policy.action_steps.length > 0)
                 ? result.policy.action_steps
-                : isPhish
-                  ? [
-                      "Avoid clicking any links, buttons, or attachments — they are designed to steal credentials or download malware.",
-                      "Ignore the sender and do not reply or provide passwords, verification codes, or financial info.",
-                      "Mark as Phishing / Spam in your email app (Gmail, Outlook, Apple Mail) to block future attempts.",
-                      "Delete this email immediately. (If you already clicked or entered a password, reset it now on the real website).",
-                    ]
-                  : isEscalate
-                    ? [
-                        "Do not reply directly to this email — the sender address or display name may be impersonated.",
-                        "Verify with the sender through a separate, known channel (like calling a number you already trust).",
-                        "Never transfer funds, purchase gift cards, or share sensitive details based on an email request.",
-                        "If you are at work, check with your team or IT lead; if personal, ignore and treat as suspicious.",
-                      ]
-                    : [
-                        "Safe to read, reply, and open attachments under standard email practices.",
-                        "As a standard precaution, always double-check unexpected requests for money, gift cards, or credentials.",
-                      ];
+                : theme.fallbackSteps;
 
               return (
                 <div style={{
                   padding: '20px 22px', borderRadius: 16, marginBottom: 14,
-                  background: isPhish
-                    ? 'rgba(239,68,68,0.06)'
-                    : isEscalate
-                      ? 'rgba(245,158,11,0.06)'
-                      : 'rgba(52,211,153,0.06)',
+                  background: theme.bg,
                   border: `1px solid ${verdictBorder}`,
                   boxShadow: `0 4px 24px ${verdictGlow}`,
                 }}>
@@ -574,14 +617,10 @@ export default function App() {
                       <div style={{
                         width: 32, height: 32, borderRadius: 10, flexShrink: 0,
                         display: 'flex', alignItems: 'center', justifyContent: 'center',
-                        background: isPhish
-                          ? 'rgba(239,68,68,0.18)'
-                          : isEscalate
-                            ? 'rgba(245,158,11,0.18)'
-                            : 'rgba(52,211,153,0.18)',
+                        background: theme.tintBg,
                         border: `1px solid ${verdictBorder}`,
                       }}>
-                        {isPhish
+                        {isPhish || isMonitor
                           ? <Ban size={16} color={verdictColor} />
                           : isEscalate
                             ? <PhoneCall size={16} color={verdictColor} />
@@ -604,18 +643,14 @@ export default function App() {
                     {/* Universal User Badge */}
                     <div style={{
                       padding: '4px 12px', borderRadius: 99,
-                      background: isPhish
-                        ? 'rgba(239,68,68,0.15)'
-                        : isEscalate
-                          ? 'rgba(245,158,11,0.15)'
-                          : 'rgba(52,211,153,0.15)',
+                      background: theme.tintBg,
                       border: `1px solid ${verdictBorder}`,
                       fontSize: 10, fontWeight: 700, color: verdictColor,
                       fontFamily: "'JetBrains Mono', monospace",
                       letterSpacing: '0.07em',
                       whiteSpace: 'nowrap',
                     }}>
-                      {isPhish ? '⛔ DO NOT ENGAGE' : isEscalate ? '⚠️ VERIFY SENDER FIRST' : '✅ SAFE TO READ'}
+                      {theme.badge}
                     </div>
                   </div>
 
@@ -647,11 +682,7 @@ export default function App() {
                           <div style={{
                             width: 22, height: 22, borderRadius: '50%', flexShrink: 0,
                             display: 'flex', alignItems: 'center', justifyContent: 'center',
-                            background: isPhish
-                              ? 'rgba(239,68,68,0.2)'
-                              : isEscalate
-                                ? 'rgba(245,158,11,0.2)'
-                                : 'rgba(52,211,153,0.2)',
+                            background: theme.tintBg,
                             color: verdictColor,
                             fontSize: 11, fontWeight: 700,
                             fontFamily: "'JetBrains Mono', monospace",
@@ -984,7 +1015,7 @@ export default function App() {
         </div>
         <span style={{ width: 1, height: 12, background: 'rgba(28,33,51,0.8)' }} />
         <span style={{ fontSize: 11, color: '#4a5068', fontFamily: "'JetBrains Mono', monospace" }}>
-          Deterministic · Sub-55ms · Privacy-first
+          Zero email body retention · Sub-55ms · No API key required
         </span>
       </footer>
 

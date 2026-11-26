@@ -201,6 +201,12 @@ body {
   animation: pulseRing 2s ease-in-out infinite;
 }
 
+.neutralized-phish-link {
+  color: #ef4444 !important;
+  text-decoration: underline dashed !important;
+  cursor: not-allowed !important;
+}
+
 /* ===== RESPONSIVENESS ===== */
 @media (max-width: 640px) {
   .hide-sm { display: none; }

@@ -1,4 +1,4 @@
-﻿from typesafe_sdk import Choice, Noul, Score
+from typesafe_sdk import Choice, Noul, Score
 
 CLASSIFICATION_CRITERIA = {
     "legitimate": "Legitimate business, operational, or personal email from an authenticated sender with no deceptive intent",
@@ -9,16 +9,17 @@ CLASSIFICATION_CRITERIA = {
 }
 
 RISK_RUBRIC = [
-    "1. Very low: Clearly benign with zero suspicious signals",
-    "2. Low: Routine email with minor marketing or neutral anomalies",
-    "3. Moderate: Ambiguous intent or unusual sender requiring scrutiny",
-    "4. High: Strong indicators of credential theft, impersonation, or deceptive URLs",
-    "5. Critical: Active attack with confirmed deceptive infrastructure, credential harvesting, or weaponized payload"
+    "Very low: Clearly benign with zero suspicious signals",
+    "Low: Routine email with minor marketing or neutral anomalies",
+    "Moderate: Ambiguous intent or unusual sender requiring scrutiny",
+    "High: Strong indicators of credential theft, impersonation, or deceptive URLs",
+    "Critical: Active attack with confirmed deceptive infrastructure, credential harvesting, or weaponized payload"
 ]
 
 def build_phishguard_questions() -> dict:
     """
     Returns the atomic, typed question set for TypeSafe AI Jev System-1 model.
+    Note: TypeSafe Score rubrics are 0-indexed (0..4 across 5 severity levels).
     """
     return {
         "classification": Choice(
@@ -35,10 +36,10 @@ def build_phishguard_questions() -> dict:
             instructions="Does this email appear to be a business email compromise or impersonation attempt intended to cause an unauthorized business action?"
         ),
         "risk": Score(
-            instructions="Rate the overall security threat and risk severity of this email on a 5-point rubric.",
+            instructions="Rate the overall security threat and risk severity of this email on the 5-level rubric.",
             criteria=RISK_RUBRIC
         ),
         "human_review": Noul(
-            instructions="Should this email be escalated to a human security analyst?"
+            instructions="Does this email contain ambiguous or high-stakes requests that warrant careful human verification?"
         )
     }

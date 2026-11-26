@@ -1,9 +1,12 @@
-﻿import time
+import logging
+import time
 from typing import Any
 from typesafe_sdk import TypeSafeClient, SystemOneResponse, ChoiceAnswer, NoulAnswer, ScoreAnswer, Usage
-from typesafe_sdk import TypeSafeAuthenticationError
-from app.config import TYPESAFE_API_KEY, is_api_key_configured
-from app.services.jev.questions import build_phishguard_questions, CLASSIFICATION_CRITERIA, RISK_RUBRIC
+from typesafe_sdk import TypeSafeError
+from app.config import TYPESAFE_API_KEY, TYPESAFE_BASE_URL, is_api_key_configured
+from app.services.jev.questions import build_phishguard_questions, RISK_RUBRIC
+
+logger = logging.getLogger(__name__)
 
 class MockPhishGuardJevClient:
     """
@@ -84,29 +87,29 @@ class MockPhishGuardJevClient:
         else:
             bec_prob = 0.03
 
-        # 5. Risk Score (1.0 to 5.0)
+        # 5. Risk Score (0.0 to 4.0 per TypeSafe 0-indexed Score primitive; normalized to 1.0-5.0 downstream)
         if selected_class in ("malware", "phishing") and (has_dangerous_att or has_lookalike):
-            score_val = 4.8
+            score_val = 3.8
         elif selected_class in ("phishing", "business_email_compromise"):
-            score_val = 4.2
+            score_val = 3.2
         elif selected_class == "spam":
-            score_val = 2.4
+            score_val = 1.4
         elif det_risk > 0.2:
-            score_val = 2.8
+            score_val = 1.8
         else:
-            score_val = 1.2
+            score_val = 0.2
 
         # 6. Human Review probability
-        if score_val >= 4.0 or selected_class == "business_email_compromise":
+        if score_val >= 3.0 or selected_class == "business_email_compromise":
             review_prob = 0.92
-        elif score_val >= 2.5:
+        elif score_val >= 1.5:
             review_prob = 0.45
         else:
             review_prob = 0.08
 
-        # Build SystemOneResponse answers
-        legend_dict = {i + 1: desc for i, desc in enumerate(RISK_RUBRIC)}
-        probs_dict = {i + 1: 0.2 for i in range(5)}
+        # Build SystemOneResponse answers (0-indexed legend & probabilities)
+        legend_dict = {i: desc for i, desc in enumerate(RISK_RUBRIC)}
+        probs_dict = {i: 0.2 for i in range(len(RISK_RUBRIC))}
 
         answers = {
             "classification": ChoiceAnswer(
@@ -135,35 +138,34 @@ class MockPhishGuardJevClient:
 def evaluate_with_jev(state: dict[str, Any]) -> dict[str, Any]:
     """
     Evaluates extracted email security state with TypeSafe Jev.
-    Automatically uses live API if configured, or falls back to simulation mode.
+    Automatically uses live API if configured, or falls back to local calibrated mode.
     """
     start_time = time.perf_counter()
     questions = build_phishguard_questions()
-    
-    is_live = False
-    client = None
 
+    is_live = False
     if is_api_key_configured():
         try:
-            client = TypeSafeClient(api_key=TYPESAFE_API_KEY)
-            response = client.system_one(state=state, questions=questions)
+            with TypeSafeClient(api_key=TYPESAFE_API_KEY, base_url=TYPESAFE_BASE_URL) as client:
+                response = client.system_one(state=state, questions=questions)
             is_live = True
-        except TypeSafeAuthenticationError as e:
-            # Fall back to simulation if credentials fail
-            client = MockPhishGuardJevClient()
-            response = client.system_one(state=state, questions=questions)
+        except TypeSafeError as exc:
+            logger.warning("TypeSafe Jev live API unavailable (%s); falling back to local evaluator.", exc)
+            response = MockPhishGuardJevClient().system_one(state=state, questions=questions)
     else:
-        client = MockPhishGuardJevClient()
-        response = client.system_one(state=state, questions=questions)
+        response = MockPhishGuardJevClient().system_one(state=state, questions=questions)
 
     latency_ms = round((time.perf_counter() - start_time) * 1000, 2)
 
-    class_ans = response.answers["classification"]
-    cred_ans = response.answers["credential_theft"]
-    url_ans = response.answers["malicious_url"]
-    bec_ans = response.answers["bec"]
-    risk_ans = response.answers["risk"]
-    review_ans = response.answers["human_review"]
+    class_ans = response.choices["classification"]
+    cred_ans = response.nouls["credential_theft"]
+    url_ans = response.nouls["malicious_url"]
+    bec_ans = response.nouls["bec"]
+    risk_ans = response.scores["risk"]
+    review_ans = response.nouls["human_review"]
+
+    # Normalize 0-indexed Jev Score (0.0..4.0) to PhishGuard 1.0..5.0 risk scale
+    normalized_risk = min(5.0, max(1.0, round(float(getattr(risk_ans, "score", 0.0)) + 1.0, 2)))
 
     return {
         "classification": class_ans.choice,
@@ -172,7 +174,7 @@ def evaluate_with_jev(state: dict[str, Any]) -> dict[str, Any]:
         "credential_theft_prob": round(cred_ans.noul, 3),
         "bec_prob": round(bec_ans.noul, 3),
         "malicious_url_prob": round(url_ans.noul, 3),
-        "risk_score": round(getattr(risk_ans, "score", 1.0), 2),
+        "risk_score": normalized_risk,
         "human_review_prob": round(review_ans.noul, 3),
         "latency_ms": latency_ms,
         "model": response.model,

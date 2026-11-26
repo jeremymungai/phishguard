@@ -1,7 +1,8 @@
-﻿import time
+import time
 from typing import Any, Optional
 from datetime import datetime, timezone
 from sqlalchemy.orm import Session
+from app.config import RAW_EMAIL_STORAGE_ENABLED
 from app.models import EmailRecord, AnalysisResult, AuditLog
 from app.services.email.parser import parse_raw_eml
 from app.services.analysis.deterministic import analyze_deterministic_features
@@ -71,7 +72,9 @@ def process_email_pipeline(
 
     total_latency_ms = round((time.perf_counter() - start_total_time) * 1000, 2)
 
-    # 5. Store in Database
+    # 5. Store in Database (strip body preview unless RAW_EMAIL_STORAGE_ENABLED is explicitly enabled)
+    persisted_features = features if RAW_EMAIL_STORAGE_ENABLED else {**features, "body_preview": ""}
+
     email_record = EmailRecord(
         sender=features["sender"]["from_email"] or "unknown@sender",
         sender_domain=features["sender"]["from_domain"] or "unknown",
@@ -86,7 +89,7 @@ def process_email_pipeline(
 
     analysis_record = AnalysisResult(
         email_id=email_record.id,
-        extracted_features=features,
+        extracted_features=persisted_features,
         jev_decision=jev_result,
         policy_verdict=policy_verdict["verdict"],
         policy_action=policy_verdict["recommended_action"],

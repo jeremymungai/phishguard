@@ -1,4 +1,14 @@
-﻿FROM python:3.11-slim
+# Stage 1: Build React frontend bundle
+FROM node:22-alpine AS frontend-builder
+
+WORKDIR /app/frontend
+COPY frontend/package*.json ./
+RUN npm ci
+COPY frontend/ ./
+RUN npm run build
+
+# Stage 2: FastAPI runtime serving API + prebuilt frontend
+FROM python:3.11-slim
 
 WORKDIR /app
 
@@ -6,16 +16,19 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     && rm -rf /var/lib/apt/lists/*
 
-COPY backend/requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+COPY backend/requirements.txt ./backend/requirements.txt
+RUN pip install --no-cache-dir -r backend/requirements.txt
 
-COPY backend/ backend/
-COPY frontend/dist/ frontend/dist/
-COPY sample-data/ sample-data/
+COPY backend/ ./backend/
+COPY sample-data/ ./sample-data/
+COPY --from=frontend-builder /app/frontend/dist ./frontend/dist
 
-ENV PYTHONPATH=/app/backend
+ENV PYTHONPATH=/app/backend \
+    HOST=0.0.0.0 \
+    PORT=8000
+
 WORKDIR /app/backend
 
 EXPOSE 8000
 
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}"]

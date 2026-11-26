@@ -12,7 +12,7 @@
   <img src="https://img.shields.io/badge/Zero_API_Keys-Required-blue" alt="Zero API Keys Required">
   <img src="https://img.shields.io/badge/Zero_Retention-Privacy_First-success" alt="Zero Retention Privacy">
   <img src="https://img.shields.io/badge/License-MIT-green.svg" alt="License: MIT">
-  <img src="https://img.shields.io/badge/Tests-8%2F8%20Passing-brightgreen" alt="Tests: 8/8 Passing">
+  <img src="https://img.shields.io/badge/Tests-11%2F11%20Passing-brightgreen" alt="Tests: 11/11 Passing">
 </p>
 
 ---
@@ -72,7 +72,7 @@ Unlike traditional AI security tools that require costly third-party subscriptio
 - **Local Deterministic Analysis:** Cryptographic SPF, DKIM, DMARC validation, Unicode homoglyph hunting, link defanging, and attachment inspection are executed entirely by local Python code in under 55ms.
 - **Built-in Calibrated Jev Engine:** Includes an offline calibrated TypeSafe Jev System-1 evaluator (`MockPhishGuardJevClient`) that evaluates semantic indicators without external network calls.
 - **Zero Ongoing Operational Costs:** Host and run it without worrying about metered API token limits, surprise billing, or rate limits.
-- **Optional Cloud AI:** If you wish to connect to TypeSafe AI's hosted infrastructure, simply provide `TYPESAFE_API_KEY` in your `.env` file — the engine will automatically switch to live mode without code changes.
+- **Optional Cloud AI (TypeSafe Jev v1.14 / `typesafe-sdk >= 0.7.6`):** If you wish to connect to TypeSafe AI's hosted `jev-latest` / `jev-1.14.0` infrastructure, simply provide `TYPESAFE_API_KEY` in your `.env` file — the engine automatically switches to live System-1 evaluation while keeping all deterministic policy rules strictly in Python code.
 
 ---
 
@@ -374,18 +374,14 @@ pytest tests/ -v
 ### Expected Output:
 ```
 ============================= test session starts ==============================
-collected 8 items
+collected 11 items
 
-tests/test_analysis.py::test_homoglyph_detection PASSED                   [ 12%]
-tests/test_analysis.py::test_url_normalization_and_defanging PASSED      [ 25%]
-tests/test_email_parser.py::test_mime_header_extraction PASSED           [ 37%]
-tests/test_email_parser.py::test_html_sanitization_and_defanging PASSED   [ 50%]
-tests/test_jev_client.py::test_jev_choice_primitive PASSED               [ 62%]
-tests/test_jev_client.py::test_jev_noul_primitive PASSED                 [ 75%]
-tests/test_policy_engine.py::test_lookalike_dmarc_fail_quarantine PASSED [ 87%]
-tests/test_policy_engine.py::test_legitimate_email_allow PASSED           [100%]
+tests/test_deterministic.py ...                                          [ 27%]
+tests/test_parser.py ..                                                  [ 45%]
+tests/test_pipeline.py .                                                 [ 54%]
+tests/test_policy.py .....                                               [100%]
 
-============================== 8 passed in 1.42s ===============================
+============================== 11 passed in 1.50s ==============================
 ```
 
 ---
@@ -396,34 +392,48 @@ tests/test_policy_engine.py::test_legitimate_email_allow PASSED           [100%]
 phishguard/
 ├── backend/
 │   ├── app/
-│   │   ├── main.py                  # FastAPI server, static mount & routes
-│   │   ├── models/
-│   │   │   ├── email.py             # Pydantic schemas for MIME & parsed entities
-│   │   │   └── signals.py           # Feature vectors & signal schemas
-│   │   ├── services/
-│   │   │   ├── email/
-│   │   │   │   ├── parser.py        # RFC 5322 MIME & auth header extractor
-│   │   │   │   └── sanitizer.py     # Bleach defanging & safe DOM sanitizer
-│   │   │   ├── analysis/
-│   │   │   │   ├── lookalike.py     # Homoglyph & Levenshtein brand squatting
-│   │   │   │   ├── url_analyzer.py  # Link extraction, normalization & TLD checks
-│   │   │   │   └── deterministic.py # Combined deterministic signal pipeline
-│   │   │   ├── jev/
-│   │   │   │   ├── questions.py     # TypeSafe Jev System-1 schemas
-│   │   │   │   └── client.py        # Jev client & calibrated fallback
-│   │   │   └── policy/
-│   │   │       └── engine.py        # Deterministic security rules & policy verdicts
-│   │   └── db/
-│   │       └── session.py           # SQLite persistence for audit history
-│   ├── tests/                       # Pytest unit & integration suite
+│   │   ├── main.py                  # FastAPI server, static mount & health route
+│   │   ├── config.py                # Env settings, policy thresholds & privacy flags
+│   │   ├── database.py              # SQLite engine & session lifecycle
+│   │   ├── models.py                # SQLAlchemy models (EmailRecord, AnalysisResult, AuditLog)
+│   │   ├── schemas.py               # Pydantic request/response schemas
+│   │   ├── api/
+│   │   │   ├── emails.py            # Ingestion, upload, stats & detail endpoints
+│   │   │   ├── events.py            # Server-Sent Events (SSE) live stream
+│   │   │   └── simulation.py        # Built-in phishing/BEC/legitimate test presets
+│   │   └── services/
+│   │       ├── email/
+│   │       │   ├── parser.py        # RFC 5322 MIME & auth header extractor
+│   │       │   └── sanitizer.py     # Bleach defanging & safe DOM sanitizer
+│   │       ├── analysis/
+│   │       │   ├── lookalike.py     # Homoglyph & Levenshtein brand squatting
+│   │       │   ├── url_analyzer.py  # Link extraction, normalization & TLD checks
+│   │       │   └── deterministic.py # Combined deterministic signal pipeline
+│   │       ├── jev/
+│   │       │   ├── questions.py     # TypeSafe Jev System-1 typed question schemas
+│   │       │   └── client.py        # TypeSafe SDK client & calibrated local fallback
+│   │       ├── policy/
+│   │       │   └── engine.py        # Deterministic policy rules & numbered action steps
+│   │       └── pipeline.py          # End-to-end analysis orchestrator
+│   ├── tests/
+│   │   ├── test_deterministic.py
+│   │   ├── test_parser.py
+│   │   ├── test_pipeline.py
+│   │   └── test_policy.py
 │   └── requirements.txt
 ├── frontend/
+│   ├── public/
+│   │   └── favicon.svg              # Custom PhishGuard shield icon
 │   ├── src/
-│   │   ├── App.tsx                  # Linear/VirusTotal-style triage app
-│   │   ├── index.css                # Tailwind CSS v4 styling & dark theme
-│   │   └── main.tsx                 # React 19 entrypoint
+│   │   ├── App.tsx                  # Main React 19 UI & animated scan workflow
+│   │   ├── index.css                # Tailwind CSS v4 & dark glassmorphism theme
+│   │   └── main.tsx                 # React entrypoint
+│   ├── index.html
 │   ├── package.json
 │   └── vite.config.ts
+├── sample-data/                     # Sample .eml files for quick local testing
+├── Dockerfile                       # Multi-stage Node + Python production image
+├── docker-compose.yml               # Local/VPS container orchestration
 ├── README.md                        # Documentation & Architecture Guide
 └── LICENSE                          # MIT License
 ```
